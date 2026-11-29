@@ -1,0 +1,14 @@
+[package]
+name = "ds593-sesame-attest"
+version = "0.1.0"
+edition = "2021"
+
+[dependencies]
+rocket = { git = "https://github.com/KinanBab/Rocket.git", branch = "main", features = ["json"] }
+mysql = "21.0.2"
+sesame = { git = "https://github.com/brownsys/sesame", rev = "09fcdce19afdc4ec6586ab8867be7016b44b269a" }
+sesame_mysql = { git = "https://github.com/brownsys/sesame", rev = "09fcdce19afdc4ec6586ab8867be7016b44b269a" }
+sesame_rocket = { git = "https://github.com/brownsys/sesame", rev = "09fcdce19afdc4ec6586ab8867be7016b44b269a", features = ["mysql"] }
+
+[patch.crates-io]
+funty = { path = "vendor/funty-1.2.0" }

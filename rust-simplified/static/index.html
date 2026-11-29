@@ -1,0 +1,66 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8">
+  <title>Poster</title>
+  <style>
+    body { font-family: sans-serif; max-width: 40rem; margin: 2rem auto; padding: 0 1rem; }
+    input, textarea { width: 100%; box-sizing: border-box; }
+  </style>
+</head>
+<body>
+  <h1>Sample Post TITLE</h1>
+  <p>This is text, lovely text body, lalalalala</p>
+
+  <form id="login">
+    <input id="email" type="email" placeholder="Email (no password)" required>
+    <button>Log in</button>
+  </form>
+  <p id="who">Not logged in.</p>
+
+  <form id="comment">
+    <textarea id="content" rows="3" required></textarea>
+    <button>Add comment</button>
+  </form>
+  <p id="message"></p>
+
+  <h2>Comments</h2>
+  <div id="comments">Add a comment to see them.</div>
+
+  <script>
+    // POST JSON to the app. The browser sends the login cookie automatically.
+    // Errors come back as plain text, so anything that isn't JSON is an error.
+    async function send(url, body) {
+      const text = await (await fetch(url, { method: "POST", body: JSON.stringify(body),
+        headers: { "Content-Type": "application/json" } })).text();
+      try { return JSON.parse(text); } catch { throw new Error(text); }
+    }
+
+    document.getElementById("login").onsubmit = async (e) => {
+      e.preventDefault();
+      try {
+        const email = await send("/login", { email: document.getElementById("email").value });
+        document.getElementById("who").textContent = "Logged in as " + email;
+        document.getElementById("message").textContent = "";
+      } catch (err) { document.getElementById("message").textContent = err.message; }
+    };
+
+    document.getElementById("comment").onsubmit = async (e) => {
+      e.preventDefault();
+      try {
+        const comments = await send("/comment",
+          { post_id: 1, content: document.getElementById("content").value });
+        const list = document.getElementById("comments");
+        list.replaceChildren();
+        for (const c of comments) {
+          const p = document.createElement("p");
+          p.textContent = c.author + ": " + c.content; // textContent, so no HTML injection
+          list.append(p);
+        }
+        document.getElementById("content").value = "";
+        document.getElementById("message").textContent = "";
+      } catch (err) { document.getElementById("message").textContent = err.message; }
+    };
+  </script>
+</body>
+</html>
