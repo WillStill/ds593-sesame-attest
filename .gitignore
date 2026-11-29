@@ -1,1 +1,19 @@
-/target
+target/
+rust/target/
+/rust/poster.sqlite3
+rust/vendor/funty-1.2.0.crate
+rust/cookies.txt
+rust/errors.txt
+.env
+.vscode/
+.idea/
+*.swp
+Thumbs.db
+.DS_Store
+
+# python app
+__pycache__/
+*.pyc
+venv/
+.venv/
+db.sqlite3

@@ -1,0 +1,111 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8">
+  <title>Poster</title>
+  <style>
+    body { font-family: sans-serif; max-width: 40rem; margin: 2rem auto; padding: 0 1rem; line-height: 1.5; }
+    input, textarea { font: inherit; width: 100%; box-sizing: border-box; margin: 0.25rem 0; }
+    button { font: inherit; }
+    .comment { border-top: 1px solid #ccc; padding: 0.5rem 0; }
+  </style>
+</head>
+<body>
+  <h1>Poster</h1>
+  <h2>Log in here:</h2>
+  <p id="who">Not logged in.</p>
+  <form id="login-form">
+    <label for="email">Email:</label>
+    <input type="email" id="email" required maxlength="254">
+    <button type="submit">Log in</button>
+  </form>
+
+  <h2>Comments</h2>
+  <form id="comment-form">
+    <textarea id="content" rows="4" required></textarea>
+    <button type="submit">Add comment</button>
+  </form>
+
+  <p id="message" role="alert"></p>
+
+  <section id="post" hidden>
+    <h2 id="post-title"></h2>
+    <p id="post-content"></p>
+    <h3>Comments</h3>
+    <div id="comments"></div>
+  </section>
+
+  <script>
+    const message = document.getElementById("message");
+
+    // Send JSON to an endpoint. The browser includes the "email" cookie
+    // automatically, because the page is served by the same app.
+    async function postJson(url, body) {
+      const response = await fetch(url, {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify(body),
+      });
+      const text = await response.text();
+      // Errors may come back as plain text rather than JSON, possibly even
+      // with a 200 status, so treat anything that isn't JSON as an error.
+      try {
+        const data = JSON.parse(text);
+        if (!response.ok) throw new Error(text);
+        return data;
+      } catch (e) {
+        throw new Error(text || ("HTTP " + response.status));
+      }
+    }
+
+    document.getElementById("login-form").addEventListener("submit", async (event) => {
+      event.preventDefault();
+      message.textContent = "";
+      try {
+        const data = await postJson("/login", { email: document.getElementById("email").value });
+        document.getElementById("who").textContent = "Logged in as " + data.email;
+      } catch (e) {
+        message.textContent = "Login failed: " + e.message;
+      }
+    });
+
+    document.getElementById("comment-form").addEventListener("submit", async (event) => {
+      event.preventDefault();
+      message.textContent = "";
+      try {
+        const data = await postJson("/comment", {
+          post_id: 1,
+          content: document.getElementById("content").value,
+        });
+        document.getElementById("content").value = "";
+        showPost(data);
+      } catch (e) {
+        message.textContent = "Comment failed: " + e.message;
+      }
+    });
+
+    // Show the post and its comments. textContent (not innerHTML) so text
+    // from users is displayed as text and can't inject HTML.
+    function showPost(data) {
+      document.getElementById("post-title").textContent = data.post.title;
+      document.getElementById("post-content").textContent = data.post.content;
+      const list = document.getElementById("comments");
+      list.replaceChildren();
+      if (data.comments.length === 0) {
+        list.textContent = "No comments yet.";
+      }
+      for (const comment of data.comments) {
+        const div = document.createElement("div");
+        div.className = "comment";
+        const author = document.createElement("strong");
+        author.textContent = comment.author;
+        const text = document.createElement("p");
+        text.textContent = comment.content;
+        div.append(author, text);
+        list.append(div);
+      }
+      document.getElementById("post").hidden = false;
+    }
+  </script>
+</body>
+</html>
