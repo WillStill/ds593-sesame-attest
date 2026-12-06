@@ -17,6 +17,7 @@
     <button>Log in</button>
   </form>
   <p id="who">Not logged in.</p>
+  <button id="logout">Log out</button>
 
   <form id="comment">
     <textarea id="content" rows="3" required></textarea>
@@ -25,14 +26,18 @@
   <p id="message"></p>
 
   <h2>Comments</h2>
-  <div id="comments">Add a comment to see them.</div>
+  <button id="show">Show comments</button>
+  <div id="comments">Add a comment or press Show comments to see them.</div>
 
   <script>
     // POST JSON to the app. The browser sends the login cookie automatically.
     // Errors come back as plain text, so anything that isn't JSON is an error.
     async function send(url, body) {
-      const text = await (await fetch(url, { method: "POST", body: JSON.stringify(body),
-        headers: { "Content-Type": "application/json" } })).text();
+      const res = await fetch(url, { method: "POST", body: JSON.stringify(body),
+        headers: { "Content-Type": "application/json" } });
+      const text = await res.text();
+      // a response Sesame refuses may come back as an error status with no text
+      if (!res.ok) throw new Error(text || "refused (" + res.status + "), are you logged in?");
       try { return JSON.parse(text); } catch { throw new Error(text); }
     }
 
@@ -45,22 +50,46 @@
       } catch (err) { document.getElementById("message").textContent = err.message; }
     };
 
+    document.getElementById("logout").onclick = async () => {
+      try {
+        await send("/logout", {});
+        document.getElementById("who").textContent = "Not logged in.";
+        document.getElementById("message").textContent = "";
+      } catch (err) { document.getElementById("message").textContent = err.message; }
+    };
+
+    function showComments(comments) {
+      const list = document.getElementById("comments");
+      list.replaceChildren();
+      for (const c of comments) {
+        const p = document.createElement("p");
+        p.textContent = c.author + ": " + c.content; // textContent, so no HTML injection
+        list.append(p);
+      }
+    }
+
     document.getElementById("comment").onsubmit = async (e) => {
       e.preventDefault();
       try {
-        const comments = await send("/comment",
-          { post_id: 1, content: document.getElementById("content").value });
-        const list = document.getElementById("comments");
-        list.replaceChildren();
-        for (const c of comments) {
-          const p = document.createElement("p");
-          p.textContent = c.author + ": " + c.content; // textContent, so no HTML injection
-          list.append(p);
-        }
+        showComments(await send("/comment",
+          { post_id: 1, content: document.getElementById("content").value }));
         document.getElementById("content").value = "";
         document.getElementById("message").textContent = "";
       } catch (err) { document.getElementById("message").textContent = err.message; }
     };
+
+    document.getElementById("show").onclick = async () => {
+      try {
+        showComments(await send("/comments", { post_id: 1 }));
+        document.getElementById("message").textContent = "";
+      } catch (err) { document.getElementById("message").textContent = err.message; }
+    };
+
+    // log out whenever the page loads (covers refresh and coming back later)
+    send("/logout", {}).catch(() => {});
+
+    // log out when the page is closed or navigated away from
+    window.addEventListener("pagehide", () => navigator.sendBeacon("/logout"));
   </script>
 </body>
 </html>

@@ -8,6 +8,7 @@ use sesame::context::UnprotectedContext;
 use sesame::pcon::PCon;
 use sesame::policy::{NoPolicy, Reason, SimplePolicy};
 use sesame::{SesameType, SesameTypeOut};
+use sesame_mysql::{schema_policy, SchemaPolicy};
 use sesame_rocket::policy::FrontendPolicy;
 use sesame_rocket::rocket::{FromPConRequest, PConRequest, PConRequestOutcome};
 
@@ -49,6 +50,41 @@ impl SimplePolicy for AddCommentPolicy {
     }
 
     fn simple_join_direct(&mut self, _other: &mut Self) {}
+}
+
+// 2 RULE: comments may only be sent out (in a response) to a logged-in user
+// Sesame attaches this policy to the author and content columns of every comment read from the database,
+// then runs the check before the comments leave in the response
+#[schema_policy(table = "comments", column = 2)] // author
+#[schema_policy(table = "comments", column = 3)] // content
+#[derive(Clone)]
+pub struct ViewCommentPolicy {}
+
+impl SimplePolicy for ViewCommentPolicy {
+    // name in logs
+    fn simple_name(&self) -> String {
+        "ViewCommentPolicy".to_owned()
+    }
+
+    fn simple_check(&self, context: &UnprotectedContext, _reason: Reason<'_>) -> bool {
+        let Some(ctx) = context.downcast_ref::<<ContextData as SesameTypeOut>::Out>() else {
+            return false;
+        };
+        // Only allow a logged-in user to see comments
+        ctx.email.is_some()
+    }
+
+    // How to merge two policies together, e.g. when a comment is joined with a post
+    fn simple_join_direct(&mut self, _other: &mut Self) {}
+
+}
+
+impl SchemaPolicy for ViewCommentPolicy {
+    // builds the policy for a row read from the database 
+    // Nothing in the row changes the rule, so every comment gets the same empty policy.
+    fn from_row(_table: &str, _row: &Vec<mysql::Value>) -> Self {
+        ViewCommentPolicy {}
+    }   
 }
 
 // this lets Sesame attach this policy to comment text arriving in a request

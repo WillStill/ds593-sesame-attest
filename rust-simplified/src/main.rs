@@ -1,7 +1,9 @@
 // main.rs: comment app with Sesame
 //
 // POST /login    {"email": "alice@example.com"}   sets the "email" cookie
+// POST /logout   {}                               removes the "email" cookie
 // POST /comment  {"post_id": 1, "content": "hi"}  saves a comment as the logged-in user and returns all comments on that post
+// POST /comments {"post_id": 1}                   returns all comments on that post (logged-in users only)
 
 mod policy;
 
@@ -20,7 +22,7 @@ use sesame_rocket::rocket::{
     ResponsePConJson, SesameRocket, SesameRoute,
 };
 
-use policy::{AddCommentPolicy, ContextData};
+use policy::{AddCommentPolicy, ContextData, ViewCommentPolicy};
 
 // the request and response bodies, every value is a data plus policy wrapped in PCon
 #[derive(RequestPConJson)]
@@ -34,10 +36,16 @@ pub struct NewComment {
     content: PCon<String, AddCommentPolicy>,
 }
 
+#[derive(RequestPConJson)]
+pub struct ViewComments {
+    post_id: PCon<i32, NoPolicy>,
+}
+
+// author and content carry ViewCommentPolicy, attached when the row is read from the database
 #[derive(ResponsePConJson)]
 pub struct Comment {
-    author: PCon<String, NoPolicy>,
-    content: PCon<String, NoPolicy>,
+    author: PCon<String, ViewCommentPolicy>,
+    content: PCon<String, ViewCommentPolicy>,
 }
 
 #[post("/login", data = "<body>")]
@@ -61,6 +69,19 @@ fn login(
     Ok(JsonResponse::from((email, context)))
 }
 
+#[post("/logout")]
+fn logout(
+    cookies: PConCookieJar<'_, '_>,
+    context: Context<ContextData>,  ) ->
+
+    Result<JsonResponse<PCon<String, NoPolicy>, ContextData>, String> {
+    // removing the cookie means later requests have no logged-in user (ContextData.email is None)
+    if let Some(cookie) = cookies.get::<NoPolicy>("email") {
+        cookies.remove(cookie);
+    }
+    Ok(JsonResponse::from((PCon::new("logged out".to_string(), NoPolicy {}), context)))
+}
+
 
 #[post("/comment", data = "<body>")]
 fn comment(
@@ -70,7 +91,9 @@ fn comment(
     context: Context<ContextData>,  ) -> 
     
     Result<JsonResponse<Vec<Comment>, ContextData>, String> {
-    let author = me.email.ok_or("log in first")?;
+    // no login check here: if no one is logged in, the author is blank and
+    // Sesame's AddCommentPolicy refuses the INSERT (it needs a logged-in user)
+    let author = me.email.unwrap_or(PCon::new(String::new(), NoPolicy {}));
     let body = body.into_inner();
     let mut conn = db.lock().unwrap();
 
@@ -82,25 +105,53 @@ fn comment(
     )
     .map_err(|e| e.to_string())?;
 
+    let comments = load_comments(&mut conn, body.post_id, context.clone())?;
+    // Sesame runs ViewCommentPolicy on each comment before the response is sent
+    Ok(JsonResponse::from((comments, context)))
+}
+
+#[post("/comments", data = "<body>")]
+fn view_comments(
+    db: &State<Mutex<SesameConn>>,
+    body: PConJson<ViewComments>,
+    context: Context<ContextData>,  ) ->
+
+    Result<JsonResponse<Vec<Comment>, ContextData>, String> {
+    // no login check here: Sesame runs ViewCommentPolicy before the comments
+    // leave in the response, and refuses if no one is logged in
+    let mut conn = db.lock().unwrap();
+    let comments = load_comments(&mut conn, body.into_inner().post_id, context.clone())?;
+    Ok(JsonResponse::from((comments, context)))
+}
+
+// every comment on a post, oldest first
+// columns are read by position and must match the column numbers in ViewCommentPolicy:
+// (id, post_id, author, content), so author = 2 and content = 3
+fn load_comments(
+    conn: &mut SesameConn,
+    post_id: PCon<i32, NoPolicy>,
+    context: Context<ContextData>,  ) ->
+
+    Result<Vec<Comment>, String> {
     let rows = conn.exec_iter(
-            "SELECT author, content FROM comments WHERE post_id = ? ORDER BY id",
-            (body.post_id,),
-            context.clone(),    
+            "SELECT id, post_id, author, content FROM comments WHERE post_id = ? ORDER BY id",
+            (post_id,),
+            context,
         )
         .map_err(|e| e.to_string())?;
-        
+
     let mut comments = Vec::new();
 
     for row in rows {
         let row = row.map_err(|e| e.to_string())?;
 
         comments.push(Comment {
-            author: from_value(row.get(0).unwrap())?,
-            content: from_value(row.get(1).unwrap())?,
+            author: from_value(row.get(2).unwrap())?,
+            content: from_value(row.get(3).unwrap())?,
         });
     }
-    
-    Ok(JsonResponse::from((comments, context)))
+
+    Ok(comments)
 }
 
 #[rocket::main]
@@ -126,7 +177,7 @@ async fn main() {
 
     SesameRocket::build()
         .manage(Mutex::new(conn))
-        .mount("/", routes![login, comment])
+        .mount("/", routes![login, logout, comment, view_comments])
         // the page in static
         .mount("/", vec![SesameRoute::from(FileServer::from("static"))])
         .launch()
