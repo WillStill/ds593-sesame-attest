@@ -41,7 +41,6 @@ pub struct ViewComments {
     post_id: PCon<i32, NoPolicy>,
 }
 
-// author and content carry ViewCommentPolicy, attached when the row is read from the database
 #[derive(ResponsePConJson)]
 pub struct Comment {
     author: PCon<String, ViewCommentPolicy>,
@@ -75,7 +74,6 @@ fn logout(
     context: Context<ContextData>,  ) ->
 
     Result<JsonResponse<PCon<String, NoPolicy>, ContextData>, String> {
-    // removing the cookie means later requests have no logged-in user (ContextData.email is None)
     if let Some(cookie) = cookies.get::<NoPolicy>("email") {
         cookies.remove(cookie);
     }
@@ -91,13 +89,10 @@ fn comment(
     context: Context<ContextData>,  ) -> 
     
     Result<JsonResponse<Vec<Comment>, ContextData>, String> {
-    // no login check here: if no one is logged in, the author is blank and
-    // Sesame's AddCommentPolicy refuses the INSERT (it needs a logged-in user)
     let author = me.email.unwrap_or(PCon::new(String::new(), NoPolicy {}));
     let body = body.into_inner();
     let mut conn = db.lock().unwrap();
 
-    // Sesame runs AddCommentPolicy on `content` before this INSERT happens.
     conn.exec_drop(
         "INSERT INTO comments (post_id, author, content) VALUES (?, ?, ?)",
         (body.post_id.clone(), author, body.content),
@@ -106,7 +101,6 @@ fn comment(
     .map_err(|e| e.to_string())?;
 
     let comments = load_comments(&mut conn, body.post_id, context.clone())?;
-    // Sesame runs ViewCommentPolicy on each comment before the response is sent
     Ok(JsonResponse::from((comments, context)))
 }
 
@@ -124,9 +118,7 @@ fn view_comments(
     Ok(JsonResponse::from((comments, context)))
 }
 
-// every comment on a post, oldest first
 // columns are read by position and must match the column numbers in ViewCommentPolicy:
-// (id, post_id, author, content), so author = 2 and content = 3
 fn load_comments(
     conn: &mut SesameConn,
     post_id: PCon<i32, NoPolicy>,

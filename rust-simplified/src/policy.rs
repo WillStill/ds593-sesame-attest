@@ -45,16 +45,15 @@ impl SimplePolicy for AddCommentPolicy {
         let (Some(me), Reason::DB(_, params)) = (&ctx.email, reason) else {
             return false;
         };
-        // params are the INSERT's values, in order: (post_id, author, content)
         mysql::from_value::<String>(params[1].clone()) == *me
     }
 
     fn simple_join_direct(&mut self, _other: &mut Self) {}
 }
 
-// 2 RULE: comments may only be sent out (in a response) to a logged-in user
+// 2 RULE: comments may only be viewed and sent out by a logged-in user
 // Sesame attaches this policy to the author and content columns of every comment read from the database,
-// then runs the check before the comments leave in the response
+// then checks before the comments leave in the response
 #[schema_policy(table = "comments", column = 2)] // author
 #[schema_policy(table = "comments", column = 3)] // content
 #[derive(Clone)]
@@ -70,7 +69,7 @@ impl SimplePolicy for ViewCommentPolicy {
         let Some(ctx) = context.downcast_ref::<<ContextData as SesameTypeOut>::Out>() else {
             return false;
         };
-        // Only allow a logged-in user to see comments
+        //can only see comment if logged in
         ctx.email.is_some()
     }
 

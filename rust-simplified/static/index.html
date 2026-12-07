@@ -85,7 +85,7 @@
       } catch (err) { document.getElementById("message").textContent = err.message; }
     };
 
-    // log out whenever the page loads (covers refresh and coming back later)
+    // log out whenever the page loads (ie reopen or refresh)
     send("/logout", {}).catch(() => {});
 
     // log out when the page is closed or navigated away from
