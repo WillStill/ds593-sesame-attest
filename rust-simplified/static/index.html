@@ -54,7 +54,6 @@
         await send("/logout", {});
         document.getElementById("who").textContent = "Not logged in.";
         document.getElementById("message").textContent = "";
-        document.getElementById("comments").textContent = "Log in and press Show comments to see them.";
       } catch (err) { document.getElementById("message").textContent = err.message; }
     };
 
