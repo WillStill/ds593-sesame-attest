@@ -1,0 +1,248 @@
+{
+    "$schema": "https://schema.management.azure.com/schemas/2019-04-01/deploymentTemplate.json#",
+    "contentVersion": "1.0.0.0",
+    "parameters": {
+      "name": {
+        "type": "string",
+        "defaultValue": "ds593-sgx-vm",
+        "metadata": {
+          "description": "Name for the VM. Also the prefix for its NSG, public IP, VNet and NIC."
+        }
+      },
+      "location": {
+        "type": "string",
+        "defaultValue": "East US",
+        "metadata": {
+          "description": "Location for all resources."
+        }
+      },
+      "image": {
+        "type": "string",
+        "metadata": {
+          "description": "Container image to deploy, e.g. docker.io/<user>/ds593-sesame-attest@sha256:<digest>. Pin by digest so the VM runs exactly the image you pushed."
+        }
+      },
+      "port": {
+        "type": "int",
+        "defaultValue": 8000,
+        "metadata": {
+          "description": "Port to open on the VM and the public IP address. Mapped to port 8000 in the app container."
+        }
+      },
+      "vmSize": {
+        "type": "string",
+        "defaultValue": "Standard_DC1s_v3",
+        "allowedValues": [
+          "Standard_DC1s_v3",
+          "Standard_DC2s_v3"
+        ],
+        "metadata": {
+          "description": "DCsv3 (Intel SGX) VM size."
+        }
+      },
+      "adminUsername": {
+        "type": "string",
+        "defaultValue": "azureuser",
+        "metadata": {
+          "description": "Linux admin user (SSH key login only)."
+        }
+      },
+      "adminPublicKey": {
+        "type": "string",
+        "metadata": {
+          "description": "SSH public key, e.g. the contents of ~/.ssh/id_ed25519.pub. Password login is disabled."
+        }
+      },
+      "mysqlRootPassword": {
+        "type": "securestring",
+        "minLength": 12,
+        "metadata": {
+          "description": "MySQL root password. Use only letters, digits, '-' and '_': it is placed inside a shell single-quoted string and inside the mysql:// URL."
+        }
+      },
+      "sshSourceAddress": {
+        "type": "string",
+        "defaultValue": "*",
+        "metadata": {
+          "description": "Source address/CIDR allowed to SSH (port 22). Set this to your own IP, e.g. 203.0.113.7/32."
+        }
+      },
+      "installSgxTools": {
+        "type": "bool",
+        "defaultValue": true,
+        "metadata": {
+          "description": "Install Intel SGX AESM/DCAP + az-dcap-client. NOT needed to run the container: only needed for in-enclave attestation (running the app inside an SGX enclave, e.g. with Gramine, so the hardware produces a quote Microsoft Azure Attestation can verify). A plain docker run is not measured by SGX. Set false to skip."
+        }
+      }
+    },
+    "resources": [
+      {
+        "type": "Microsoft.Network/networkSecurityGroups",
+        "apiVersion": "2023-09-01",
+        "name": "[concat(parameters('name'), '-nsg')]",
+        "location": "[parameters('location')]",
+        "properties": {
+          "securityRules": [
+            {
+              "name": "Allow-SSH",
+              "properties": {
+                "priority": 1000,
+                "direction": "Inbound",
+                "access": "Allow",
+                "protocol": "Tcp",
+                "sourceAddressPrefix": "[parameters('sshSourceAddress')]",
+                "sourcePortRange": "*",
+                "destinationAddressPrefix": "*",
+                "destinationPortRange": "22"
+              }
+            },
+            {
+              "name": "Allow-App",
+              "properties": {
+                "priority": 1010,
+                "direction": "Inbound",
+                "access": "Allow",
+                "protocol": "Tcp",
+                "sourceAddressPrefix": "*",
+                "sourcePortRange": "*",
+                "destinationAddressPrefix": "*",
+                "destinationPortRange": "[string(parameters('port'))]"
+              }
+            }
+          ]
+        }
+      },
+      {
+        "type": "Microsoft.Network/publicIPAddresses",
+        "apiVersion": "2023-09-01",
+        "name": "[concat(parameters('name'), '-ip')]",
+        "location": "[parameters('location')]",
+        "sku": {
+          "name": "Standard"
+        },
+        "properties": {
+          "publicIPAllocationMethod": "Static"
+        }
+      },
+      {
+        "type": "Microsoft.Network/virtualNetworks",
+        "apiVersion": "2023-09-01",
+        "name": "[concat(parameters('name'), '-vnet')]",
+        "location": "[parameters('location')]",
+        "properties": {
+          "addressSpace": {
+            "addressPrefixes": [
+              "10.0.0.0/16"
+            ]
+          },
+          "subnets": [
+            {
+              "name": "default",
+              "properties": {
+                "addressPrefix": "10.0.0.0/24"
+              }
+            }
+          ]
+        }
+      },
+      {
+        "type": "Microsoft.Network/networkInterfaces",
+        "apiVersion": "2023-09-01",
+        "name": "[concat(parameters('name'), '-nic')]",
+        "location": "[parameters('location')]",
+        "dependsOn": [
+          "[resourceId('Microsoft.Network/networkSecurityGroups', concat(parameters('name'), '-nsg'))]",
+          "[resourceId('Microsoft.Network/publicIPAddresses', concat(parameters('name'), '-ip'))]",
+          "[resourceId('Microsoft.Network/virtualNetworks', concat(parameters('name'), '-vnet'))]"
+        ],
+        "properties": {
+          "networkSecurityGroup": {
+            "id": "[resourceId('Microsoft.Network/networkSecurityGroups', concat(parameters('name'), '-nsg'))]"
+          },
+          "ipConfigurations": [
+            {
+              "name": "ipconfig1",
+              "properties": {
+                "privateIPAllocationMethod": "Dynamic",
+                "subnet": {
+                  "id": "[resourceId('Microsoft.Network/virtualNetworks/subnets', concat(parameters('name'), '-vnet'), 'default')]"
+                },
+                "publicIPAddress": {
+                  "id": "[resourceId('Microsoft.Network/publicIPAddresses', concat(parameters('name'), '-ip'))]"
+                }
+              }
+            }
+          ]
+        }
+      },
+      {
+        "type": "Microsoft.Compute/virtualMachines",
+        "apiVersion": "2023-09-01",
+        "name": "[parameters('name')]",
+        "location": "[parameters('location')]",
+        "dependsOn": [
+          "[resourceId('Microsoft.Network/networkInterfaces', concat(parameters('name'), '-nic'))]"
+        ],
+        "properties": {
+          "hardwareProfile": {
+            "vmSize": "[parameters('vmSize')]"
+          },
+          "osProfile": {
+            "computerName": "[parameters('name')]",
+            "adminUsername": "[parameters('adminUsername')]",
+            "customData": "[base64(format('#!/bin/bash\n# First-boot script (cloud-init). Output: /var/log/cloud-init-output.log\nset -euo pipefail\nexport DEBIAN_FRONTEND=noninteractive\nAPT=''apt-get -o DPkg::Lock::Timeout=600''\n\n# 1. Docker\n$APT update\n$APT install -y docker.io curl\nsystemctl enable --now docker\nusermod -aG docker ''{0}''\n\n# 2. Optional: SGX AESM/DCAP tools (only needed for in-enclave attestation)\nif [ ''{3}'' = ''true'' ]; then\n  if mkdir -p /etc/apt/keyrings \\\n    && curl -fsSL https://download.01.org/intel-sgx/sgx_repo/ubuntu/intel-sgx-deb.key -o /etc/apt/keyrings/intel-sgx-keyring.asc \\\n    && echo ''deb [arch=amd64 signed-by=/etc/apt/keyrings/intel-sgx-keyring.asc] https://download.01.org/intel-sgx/sgx_repo/ubuntu jammy main'' > /etc/apt/sources.list.d/intel-sgx.list \\\n    && curl -fsSL https://packages.microsoft.com/config/ubuntu/22.04/packages-microsoft-prod.deb -o /tmp/packages-microsoft-prod.deb \\\n    && dpkg -i /tmp/packages-microsoft-prod.deb \\\n    && $APT update \\\n    && $APT install -y sgx-aesm-service libsgx-aesm-ecdsa-plugin libsgx-quote-ex libsgx-dcap-ql az-dcap-client; then\n    echo ''SGX tools installed''\n  else\n    echo ''WARNING: SGX tools install failed; the app still runs without them''\n  fi\nfi\n\n# 3. Docker network shared by MySQL and the app\ndocker network inspect poster >/dev/null 2>&1 || docker network create poster\n\n# 4. MySQL\ndocker run -d --name poster-mysql --network poster --restart always -v poster-mysql-data:/var/lib/mysql -e MYSQL_ROOT_PASSWORD=''{1}'' -e MYSQL_DATABASE=poster mysql:8.0\n\n# 5. App (--restart always retries until MySQL is ready; main.rs panics with \"can''t reach MySQL\" before that)\ndocker run -d --name poster-app --network poster --restart always -p {4}:8000 -e DATABASE_URL=''mysql://root:{1}@poster-mysql:3306/poster'' ''{2}''\n', parameters('adminUsername'), parameters('mysqlRootPassword'), parameters('image'), if(parameters('installSgxTools'), 'true', 'false'), parameters('port')))]",
+            "linuxConfiguration": {
+              "disablePasswordAuthentication": true,
+              "ssh": {
+                "publicKeys": [
+                  {
+                    "path": "[concat('/home/', parameters('adminUsername'), '/.ssh/authorized_keys')]",
+                    "keyData": "[parameters('adminPublicKey')]"
+                  }
+                ]
+              }
+            }
+          },
+          "storageProfile": {
+            "imageReference": {
+              "publisher": "Canonical",
+              "offer": "0001-com-ubuntu-server-jammy",
+              "sku": "22_04-lts-gen2",
+              "version": "latest"
+            },
+            "osDisk": {
+              "createOption": "FromImage",
+              "managedDisk": {
+                "storageAccountType": "StandardSSD_LRS"
+              },
+              "deleteOption": "Delete"
+            }
+          },
+          "networkProfile": {
+            "networkInterfaces": [
+              {
+                "id": "[resourceId('Microsoft.Network/networkInterfaces', concat(parameters('name'), '-nic'))]",
+                "properties": {
+                  "deleteOption": "Delete"
+                }
+              }
+            ]
+          }
+        }
+      }
+    ],
+    "outputs": {
+      "vmIPv4Address": {
+        "type": "string",
+        "value": "[reference(resourceId('Microsoft.Network/publicIPAddresses', concat(parameters('name'), '-ip'))).ipAddress]"
+      },
+      "sshCommand": {
+        "type": "string",
+        "value": "[format('ssh {0}@{1}', parameters('adminUsername'), reference(resourceId('Microsoft.Network/publicIPAddresses', concat(parameters('name'), '-ip'))).ipAddress)]"
+      },
+      "appUrl": {
+        "type": "string",
+        "value": "[format('http://{0}:{1}', reference(resourceId('Microsoft.Network/publicIPAddresses', concat(parameters('name'), '-ip'))).ipAddress, parameters('port'))]"
+      }
+    }
+  }
