@@ -8,7 +8,9 @@ Now Sesame policies are what refuse both actions:
 | Action | Who stops a logged-out user | When |
 |---|---|---|
 | Write a comment (`POST /comment`) | `AddCommentPolicy` | before the `INSERT` runs |
-| Read comments (`POST /comment`, `POST /comments`) | `ViewCommentPolicy` (new) | before the JSON response is sent |
+| Read comments (`POST /comment`, `POST /comments`) | `ViewCommentPolicy` (new) | as `load_comments` reads them, before the response is built |
+
+Both refusals reach the page the same way: Sesame returns a `PolicyCheckFailed` error, the handler returns it as `Err(String)`, and the page shows the text.
 
 New endpoints: `POST /comments` (view comments) and `POST /logout`. The page logs you out on every load and on every exit.
 
@@ -77,6 +79,19 @@ content: from_value(row.get(3).unwrap())?,
 ```
 **Why the query changed:** it used to be `SELECT author, content`. With the policy registered for columns 2 and 3, the query now selects all columns in table order, so `author` and `content` sit at positions 2 and 3. This is the same as the working `rust/` app (`rust/src/database.rs`, `get_comments`). Keep the column order in sync with the `schema_policy` numbers if you change either.
 
+**The policy check:** for each comment it asks Sesame to run `ViewCommentPolicy` on `author` and `content`:
+```rust
+let check = ExtensionContext::new(context.clone());
+...
+comment.author.checked_extension_ref(&mut ViewCheck, &check, Reason::Response)
+    .map_err(|e| e.to_string())?;
+comment.content.checked_extension_ref(&mut ViewCheck, &check, Reason::Response)
+    .map_err(|e| e.to_string())?;
+```
+- `checked_extension_ref` is the same Sesame function the database and JSON sinks use to check a policy. If the check fails it returns `SesameError::PolicyCheckFailed`, and `map_err(|e| e.to_string())?` returns that as the handler's `Err(String)`. This mirrors how the `INSERT` in `/comment` returns `AddCommentPolicy`'s refusal.
+- `ViewCheck` is a small extension that does nothing with the data (`apply_ref` returns `()`). It exists only so Sesame can run the check, and it never reveals the comment. Sesame's source says custom extensions should be written or reviewed by the Sesame team.
+- If the post has no comments, there is nothing to check, so a logged-out user gets an empty list. No data is revealed.
+
 ---
 
 ## 4. `POST /comments` (new endpoint) in `src/main.rs`
@@ -90,9 +105,9 @@ fn view_comments(db, body: PConJson<ViewComments>, context: Context<ContextData>
     Ok(JsonResponse::from((comments, context)))
 }
 ```
-**How it works:** the handler has **no login check**. It loads the comments and hands them to `JsonResponse` with the context. While sending, Sesame runs `ViewCommentPolicy::simple_check` on every `author` and `content`:
-- Logged in: the check passes and the comments are sent.
-- Not logged in: the check fails and Rocket answers with an error page (status **491** in testing) instead of the comments.
+**How it works:** the handler has **no login check**. `load_comments` asks Sesame to run `ViewCommentPolicy::simple_check` on every `author` and `content` (section 3):
+- Logged in: the check passes, and the comments go to `JsonResponse`, which checks them again as it sends them.
+- Not logged in: the check fails, and the handler returns `PolicyCheckFailed("Policy check failed ViewCommentPolicy")` as text instead of the comments.
 
 `ViewComments` is the request body struct. `post_id` is `NoPolicy` because a post id isn't private.
 
@@ -111,7 +126,7 @@ let author = me.email.unwrap_or(PCon::new(String::new(), NoPolicy {}));
 - With no cookie, the author is a blank string and the handler continues to `conn.exec_drop("INSERT INTO comments ...", ..., context)`.
 - The comment text in the request is wrapped in `AddCommentPolicy` (`NewComment.content`). The database write is a sink, so Sesame first calls `AddCommentPolicy::simple_check` with `Reason::DB(query, params)`. That policy (unchanged) refuses when `ctx.email` is `None`, and it only allows the write when the `author` parameter equals the logged-in email.
 - Testing with no cookie returned `SesameError(PolicyCheckFailed("Policy check failed AnyPolicy(AddCommentPolicy)"))`, and no row was inserted.
-- After a successful insert, the handler returns all comments through `load_comments`, so `ViewCommentPolicy` is also checked on that response.
+- After a successful insert, the handler returns all comments through `load_comments`, so `ViewCommentPolicy` is also checked on them.
 
 ---
 
@@ -136,7 +151,8 @@ All four routes are mounted in `main()` with `routes![login, logout, comment, vi
 - **Log out button:** calls `POST /logout` and resets the "Not logged in." text.
 - **Logged out on load:** `send("/logout", {})` runs every time the page loads, so a refresh or a later visit always starts logged out.
 - **Logged out on exit:** `window.addEventListener("pagehide", () => navigator.sendBeacon("/logout"))`. `sendBeacon` is made for requests sent while a page is closing. It covers closing the tab, refreshing, and navigating away. The logout on load is the backup when the browser doesn't run it, for example after a crash.
-- **Error handling in `send()`:** a non-OK HTTP status now shows an error message ("refused (491), are you logged in?" when the body is empty) instead of failing silently.
+- **Error handling in `send()`:** a Sesame refusal comes back as text, which the page shows. A non-OK HTTP status (for example a server error) also shows a message instead of failing silently.
+- **Log out clears the list:** logging out replaces the comment list with "Log in and press Show comments to see them.", so comments loaded while logged in don't stay on screen.
 
 Why this was needed: "Not logged in." is just the page's starting text. Before, a reload showed it even though the browser still had the `email` cookie, so the server treated you as logged in. That's why an early test seemed to let a logged-out user comment.
 
@@ -157,13 +173,14 @@ POST /comment  ── INSERT ──▶ AddCommentPolicy.simple_check   ✗ no lo
                             │
           load_comments ──▶ rows wrapped in ViewCommentPolicy (schema_policy, columns 2 and 3)
                             │
-POST /comments ─ JsonResponse ─▶ ViewCommentPolicy.simple_check ✗ no login → error, no comments sent
+POST /comments ─ load_comments ─▶ ViewCommentPolicy.simple_check ✗ no login → PolicyCheckFailed, no comments sent
+                            │
+                  JsonResponse ──▶ checks ViewCommentPolicy again as it sends
 ```
 
 ## Known limitations
 - **No password.** `/login` accepts any email, so "logged in" means "claims an email".
-- **A refused `/comment` returns HTTP 200** with the error text. Rocket sends an `Err(String)` with status 200, so the write is blocked but the status code is misleading.
-- **A refused `/comments` returns Rocket's generic HTML error page** (status 491), not a short message.
+- **Refusals return HTTP 200** with the error text, for both `/comment` and `/comments`. Rocket sends an `Err(String)` with status 200, so the data is blocked but the status code is misleading.
 - **Auto-logout is enforced by the page.** A client calling the API directly (curl, PowerShell) keeps its cookie until it calls `/logout` or the browser session ends. A short cookie lifetime set in `login` would enforce this on the server.
 
 ## How to test
@@ -175,4 +192,4 @@ POST /comments ─ JsonResponse ─▶ ViewCommentPolicy.simple_check ✗ no log
    ```powershell
    Invoke-WebRequest -UseBasicParsing -Method Post -Uri http://127.0.0.1:8000/comments -ContentType application/json -Body '{"post_id":1}'
    ```
-   It should fail with status 491.
+   It should return `PolicyCheckFailed("Policy check failed ViewCommentPolicy")` instead of the comments (as long as the post has at least one comment).

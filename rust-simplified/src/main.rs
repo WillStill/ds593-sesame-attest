@@ -14,8 +14,9 @@ use rocket::fs::FileServer;
 use rocket::State;
 
 use sesame::context::Context;
+use sesame::extensions::{ExtensionContext, SesameRefExtension};
 use sesame::pcon::PCon;
-use sesame::policy::NoPolicy;
+use sesame::policy::{NoPolicy, Reason};
 use sesame_mysql::{from_value, PConOpts, SesameConn};
 use sesame_rocket::rocket::{
     post, routes, JsonResponse, PConCookie, PConCookieJar, PConJson, RequestPConJson,
@@ -111,8 +112,6 @@ fn view_comments(
     context: Context<ContextData>,  ) ->
 
     Result<JsonResponse<Vec<Comment>, ContextData>, String> {
-    // no login check here: Sesame runs ViewCommentPolicy before the comments
-    // leave in the response, and refuses if no one is logged in
     let mut conn = db.lock().unwrap();
     let comments = load_comments(&mut conn, body.into_inner().post_id, context.clone())?;
     Ok(JsonResponse::from((comments, context)))
@@ -125,6 +124,7 @@ fn load_comments(
     context: Context<ContextData>,  ) ->
 
     Result<Vec<Comment>, String> {
+    let check = ExtensionContext::new(context.clone());
     let rows = conn.exec_iter(
             "SELECT id, post_id, author, content FROM comments WHERE post_id = ? ORDER BY id",
             (post_id,),
@@ -137,13 +137,27 @@ fn load_comments(
     for row in rows {
         let row = row.map_err(|e| e.to_string())?;
 
-        comments.push(Comment {
+        let comment = Comment {
             author: from_value(row.get(2).unwrap())?,
             content: from_value(row.get(3).unwrap())?,
-        });
+        };
+
+        // Sesame error, same pathway as add comment if not logged in 
+        comment.author.checked_extension_ref(&mut ViewCheck, &check, Reason::Response)
+            .map_err(|e| e.to_string())?;
+        comment.content.checked_extension_ref(&mut ViewCheck, &check, Reason::Response)
+            .map_err(|e| e.to_string())?;
+
+        comments.push(comment);
     }
 
     Ok(comments)
+}
+
+// lets load_comments ask Sesame to run ViewCommentPolicy; reveals nothing
+struct ViewCheck;
+impl<'a> SesameRefExtension<'a, String, ViewCommentPolicy, ()> for ViewCheck {
+    fn apply_ref(&mut self, _data: &'a String, _policy: &'a ViewCommentPolicy) {}
 }
 
 #[rocket::main]

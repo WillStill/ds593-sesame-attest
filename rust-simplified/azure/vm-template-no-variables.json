@@ -4,7 +4,7 @@
     "parameters": {
       "name": {
         "type": "string",
-        "defaultValue": "ds593-sgx-vm",
+        "defaultValue": "ds593-sgx-vm-stiller-zimmerman",
         "metadata": {
           "description": "Name for the VM. Also the prefix for its NSG, public IP, VNet and NIC."
         }

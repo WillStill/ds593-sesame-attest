@@ -52,8 +52,7 @@ impl SimplePolicy for AddCommentPolicy {
 }
 
 // 2 RULE: comments may only be viewed and sent out by a logged-in user
-// Sesame attaches this policy to the author and content columns of every comment read from the database,
-// then checks before the comments leave in the response
+// Sesame attaches this policy to the author and content columns of every comment read from the database
 #[schema_policy(table = "comments", column = 2)] // author
 #[schema_policy(table = "comments", column = 3)] // content
 #[derive(Clone)]

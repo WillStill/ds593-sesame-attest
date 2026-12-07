@@ -43,10 +43,10 @@ Saves the comment with the logged-in email as the author, then returns every com
 
 ### POST /comments
 `{"post_id": 1}`  
-Returns every comment on that post as a list of `{"author", "content"}`, without adding one. Comments read from the database carry `ViewCommentPolicy` on their `author` and `content` columns. Before the response is sent, Sesame runs it, and it only allows the comments out to a logged-in user. A request with no `email` cookie gets an error instead of the comments.
+Returns every comment on that post as a list of `{"author", "content"}`, without adding one. Comments read from the database carry `ViewCommentPolicy` on their `author` and `content` columns. As `load_comments` reads them, it asks Sesame to run that policy, which only allows the comments out to a logged-in user. A refusal comes back as a Sesame error and is returned as text, the same way `/comment` returns `AddCommentPolicy`'s refusal. A request with no `email` cookie gets `PolicyCheckFailed("Policy check failed ViewCommentPolicy")` instead of the comments.
 
 ## Code layout
-* `src/main.rs`: the four endpoints and start-up (database tables, routes, the page)
+* `src/main.rs`: the four endpoints, `load_comments` (reads comments and runs `ViewCommentPolicy` on them) and start-up (database tables, routes, the page)
 * `src/policy.rs`: `ContextData` (who is logged in), `AddCommentPolicy` (only logged-in users write comments, under their own email) and `ViewCommentPolicy` (only logged-in users see comments): the rules Sesame enforces
 * `static/index.html`: the test page served at `/`
 
