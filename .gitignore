@@ -10,6 +10,7 @@ rust/errors.txt
 *.swp
 Thumbs.db
 .DS_Store
+*.pem
 
 # python app
 __pycache__/
